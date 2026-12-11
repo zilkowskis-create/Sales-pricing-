@@ -175,18 +175,18 @@
 
     const referenceWidths = {
       position: 8,
-      image: 14,
-      article: 24,
-      model: 34,
-      information: 38,
-      color: 18,
+      image: 16,
+      article: 28,
+      model: 38,
+      information: 52,
+      color: 20,
       qty: 10,
-      listPrice: 18,
-      priceListDiscount: 14,
-      netPrice: 18,
-      extraDiscount: 18,
-      finalUnitPrice: 20,
-      total: 18,
+      listPrice: 22,
+      priceListDiscount: 15,
+      netPrice: 22,
+      extraDiscount: 20,
+      finalUnitPrice: 24,
+      total: 24,
       family: 24,
       source: 24
     };
@@ -206,7 +206,9 @@
     ws['!rows'][5] = { hpt: 8 };
     ws['!rows'][6] = { hpt: 8 };
     ws['!rows'][headerRow - 1] = { hpt: 24 };
-    for (let r = firstDataRow - 1; r <= lastDataRow - 1; r++) ws['!rows'][r] = { hpt: state.exportOptions?.image ? 58 : 22 };
+    for (let r = firstDataRow - 1; r <= lastDataRow - 1; r++) {
+      ws['!rows'][r] = { hpt: state.exportOptions?.image ? 66 : (state.exportOptions?.information ? 36 : 22) };
+    }
     ws['!rows'][totalRow - 1] = { hpt: 22 };
 
     ws['!margins'] = { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.15, footer: 0.15 };
@@ -694,6 +696,56 @@
     return match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase();
   }
 
+  function resolveProductImageForExport(item) {
+    try {
+      if (typeof window.getItemImage === 'function') {
+        const src = window.getItemImage(item);
+        if (src) return src;
+      }
+    } catch (_) {}
+
+    try {
+      const list = state.priceLists?.find(x => x.id === item?.listId);
+      if (!list) return '';
+
+      let imageId = item?.imageId || '';
+      let current = null;
+
+      if (!imageId && item?.uid) {
+        current = (list.items || []).find(x => x.uid === item.uid) || null;
+      }
+      if (!current && item?.article) {
+        current = (list.items || []).find(x =>
+          x.article === item.article && (!item.model || x.model === item.model)
+        ) || null;
+      }
+      if (!imageId) imageId = current?.imageId || '';
+
+      if (!imageId) {
+        const rowIndex = Number.isInteger(current?.rowIndex)
+          ? current.rowIndex
+          : (Number.isInteger(item?.rowIndex) ? item.rowIndex : -1);
+        const excelRow = rowIndex >= 0 ? Number(list.rawRows?.[rowIndex]?.__excelRow) : NaN;
+        if (Number.isFinite(excelRow)) imageId = list.imageRowMap?.[excelRow] || '';
+      }
+
+      if (imageId && list.images?.[imageId]) return list.images[imageId];
+
+      if (item?.uid) {
+        const offerRow = Array.from(document.querySelectorAll('#offerBody tr')).find(row =>
+          row.dataset.offerRow === item.uid ||
+          row.querySelector(`[data-remove-offer="${CSS.escape(item.uid)}"]`)
+        );
+        const img = offerRow?.querySelector('img[data-image-preview], img.product-thumb');
+        if (img?.src?.startsWith('data:image/')) return img.src;
+      }
+    } catch (err) {
+      console.warn('Product image lookup failed for Excel export.', err);
+    }
+
+    return '';
+  }
+
   async function addProductImagesToWorkbook(data) {
     if (!state.exportOptions?.image) return data;
     await loadExcelJsV49();
@@ -708,19 +760,38 @@
     });
     if (!imageCol) return data;
 
+    const headerValues = {};
+    ws.getRow(8).eachCell((cell, colNumber) => {
+      headerValues[String(cell.value || '').trim().toLowerCase()] = colNumber;
+    });
+    const setWidth = (name, width) => {
+      const col = headerValues[name.toLowerCase()];
+      if (col) ws.getColumn(col).width = width;
+    };
+    setWidth('Image', 16);
+    setWidth('Part No.', 28);
+    setWidth('Model', 38);
+    setWidth('Information', 52);
+    setWidth('Colour / RAL', 20);
+    setWidth('List Price', 22);
+    setWidth('Net Price', 22);
+    setWidth('Second Discount', 20);
+    setWidth('Quote/Unit', 24);
+    setWidth('Total', 24);
+
     state.offer.forEach((item, index) => {
       const rowNo = 9 + index;
-      const src = typeof getItemImage === 'function' ? getItemImage(item) : '';
+      const src = resolveProductImageForExport(item);
       const ext = imageExtensionV49(src);
       if (!src || !ext) return;
       try {
         const imageId = workbook.addImage({ base64: src, extension: ext });
         ws.addImage(imageId, {
           tl: { col: imageCol - 1 + 0.08, row: rowNo - 1 + 0.08 },
-          ext: { width: 68, height: 52 },
+          ext: { width: 78, height: 58 },
           editAs: 'oneCell'
         });
-        ws.getRow(rowNo).height = 58;
+        ws.getRow(rowNo).height = 66;
       } catch (err) {
         console.warn('Product image skipped in Excel export.', err);
       }
@@ -772,12 +843,12 @@
     const current = document.querySelector('.badge');
     if (!current) return;
     const badge = current.cloneNode(true);
-    badge.textContent = 'V49 · Image & information columns';
+    badge.textContent = 'V50 · Improved images & column widths';
     badge.removeAttribute('data-v34-locked');
     current.replaceWith(badge);
     new MutationObserver(() => {
-      if (badge.textContent !== 'V49 · Image & information columns') {
-        badge.textContent = 'V49 · Image & information columns';
+      if (badge.textContent !== 'V50 · Improved images & column widths') {
+        badge.textContent = 'V50 · Improved images & column widths';
       }
     }).observe(badge, { childList: true, characterData: true, subtree: true });
   }
@@ -785,8 +856,8 @@
   function install() {
     lockCurrentVersionBadge();
     const btn = document.getElementById('exportBtn');
-    if (btn && btn.dataset.v49QuotationDesign !== '1') {
-      btn.dataset.v49QuotationDesign = '1';
+    if (btn && btn.dataset.v50QuotationDesign !== '1') {
+      btn.dataset.v50QuotationDesign = '1';
       btn.addEventListener('click', exportSnapOnQuotation, true);
     }
     setTimeout(lockCurrentVersionBadge, 50);
