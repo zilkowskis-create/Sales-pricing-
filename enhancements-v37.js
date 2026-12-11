@@ -47,8 +47,10 @@
   function fieldDefinitions(currency) {
     return [
       { key: 'position', header: 'Pos.', width: 7, align: 'center' },
+      { key: 'image', header: 'Image', width: 14, align: 'center' },
       { key: 'article', header: 'Part No.', width: 22, align: 'left' },
       { key: 'model', header: 'Model', width: 30, align: 'left' },
+      { key: 'information', header: 'Information', width: 38, align: 'left' },
       { key: 'color', header: 'Colour / RAL', width: 17, align: 'left' },
       { key: 'family', header: 'Family / Group', width: 23, align: 'left' },
       { key: 'qty', header: 'Qty', width: 9, align: 'center', format: '0' },
@@ -68,6 +70,32 @@
     return selected.length ? selected : defs.filter(def => ['article', 'model', 'qty', 'total'].includes(def.key));
   }
 
+  function informationForItem(item) {
+    try {
+      const list = state.priceLists.find(x => x.id === item?.listId);
+      if (!list) return '';
+      const mapped = list.mapping?.description;
+      const candidates = ['description','long description','product description','item description','beschreibung','langbeschreibung','long text','text'];
+      const norm = value => String(value ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[\s\-_./]+/g,' ').trim();
+      let header = mapped && list.headers?.includes(mapped) ? mapped : '';
+      if (!header) {
+        for (const candidate of candidates) {
+          header = (list.headers || []).find(h => norm(h) === norm(candidate)) || '';
+          if (header) break;
+        }
+      }
+      if (!header) {
+        for (const candidate of candidates) {
+          header = (list.headers || []).find(h => norm(h).includes(norm(candidate))) || '';
+          if (header) break;
+        }
+      }
+      return header ? String(list.rawRows?.[item.rowIndex]?.[header] ?? '').trim() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   function valueForField(item, field, index) {
     const qty = Number(item.qty || 1);
     const listPrice = Number(item.listPrice || 0);
@@ -79,7 +107,9 @@
 
     switch (field.key) {
       case 'position': return index + 1;
+      case 'image': return '';
       case 'article': return item.article || '';
+      case 'information': return informationForItem(item);
       case 'model': return item.model || '';
       case 'color': return item.color || '';
       case 'family': return item.family || '';
@@ -145,8 +175,10 @@
 
     const referenceWidths = {
       position: 8,
+      image: 14,
       article: 24,
       model: 34,
+      information: 38,
       color: 18,
       qty: 10,
       listPrice: 18,
@@ -174,7 +206,7 @@
     ws['!rows'][5] = { hpt: 8 };
     ws['!rows'][6] = { hpt: 8 };
     ws['!rows'][headerRow - 1] = { hpt: 24 };
-    for (let r = firstDataRow - 1; r <= lastDataRow - 1; r++) ws['!rows'][r] = { hpt: 22 };
+    for (let r = firstDataRow - 1; r <= lastDataRow - 1; r++) ws['!rows'][r] = { hpt: state.exportOptions?.image ? 58 : 22 };
     ws['!rows'][totalRow - 1] = { hpt: 22 };
 
     ws['!margins'] = { left: 0.25, right: 0.25, top: 0.3, bottom: 0.3, header: 0.15, footer: 0.15 };
@@ -275,7 +307,7 @@
         const align = ['qty','listPrice','priceListDiscount','netPrice','extraDiscount','finalUnitPrice','total'].includes(field.key)
           ? 'right'
           : 'left';
-        let style = { ...bodyStyle, alignment: { vertical: 'center', horizontal: align } };
+        let style = { ...bodyStyle, alignment: { vertical: 'center', horizontal: align, wrapText: field.key === 'information' } };
 
         if (!item) {
           setCell(ws, addr, '', style);
@@ -641,6 +673,64 @@
     }
   }
 
+  let excelJsPromiseV49 = null;
+
+  function loadExcelJsV49() {
+    if (typeof ExcelJS !== 'undefined') return Promise.resolve();
+    if (excelJsPromiseV49) return excelJsPromiseV49;
+    excelJsPromiseV49 = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = 'https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js';
+      script.onload = resolve;
+      script.onerror = () => reject(new Error('ExcelJS could not be loaded.'));
+      document.head.appendChild(script);
+    });
+    return excelJsPromiseV49;
+  }
+
+  function imageExtensionV49(dataUrl) {
+    const match = String(dataUrl || '').match(/^data:image\/(png|jpeg|jpg);base64,/i);
+    if (!match) return '';
+    return match[1].toLowerCase() === 'jpg' ? 'jpeg' : match[1].toLowerCase();
+  }
+
+  async function addProductImagesToWorkbook(data) {
+    if (!state.exportOptions?.image) return data;
+    await loadExcelJsV49();
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(data);
+    const ws = workbook.getWorksheet('Quotation') || workbook.worksheets[0];
+    if (!ws) return data;
+
+    let imageCol = 0;
+    ws.getRow(8).eachCell((cell, colNumber) => {
+      if (String(cell.value || '').trim().toLowerCase() === 'image') imageCol = colNumber;
+    });
+    if (!imageCol) return data;
+
+    state.offer.forEach((item, index) => {
+      const rowNo = 9 + index;
+      const src = typeof getItemImage === 'function' ? getItemImage(item) : '';
+      const ext = imageExtensionV49(src);
+      if (!src || !ext) return;
+      try {
+        const imageId = workbook.addImage({ base64: src, extension: ext });
+        ws.addImage(imageId, {
+          tl: { col: imageCol - 1 + 0.08, row: rowNo - 1 + 0.08 },
+          ext: { width: 68, height: 52 },
+          editAs: 'oneCell'
+        });
+        ws.getRow(rowNo).height = 58;
+      } catch (err) {
+        console.warn('Product image skipped in Excel export.', err);
+      }
+    });
+
+    if (ws.views?.length) ws.views[0].showGridLines = false;
+    else ws.views = [{ showGridLines: false }];
+    return await workbook.xlsx.writeBuffer();
+  }
+
   async function exportSnapOnQuotation(event) {
     event.preventDefault();
     event.stopImmediatePropagation();
@@ -653,6 +743,7 @@
     const filename = `Quotation${customerPart}${quotationPart}.xlsx`;
     let data = XLSX.write(result.wb, { bookType: 'xlsx', type: 'array' });
     data = await hideGridlinesInWorkbook(data);
+    if (state.exportOptions?.image) data = await addProductImagesToWorkbook(data);
     const blob = new Blob([data], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
 
     try {
@@ -681,12 +772,12 @@
     const current = document.querySelector('.badge');
     if (!current) return;
     const badge = current.cloneNode(true);
-    badge.textContent = 'V48 · Archive load & global search';
+    badge.textContent = 'V49 · Image & information columns';
     badge.removeAttribute('data-v34-locked');
     current.replaceWith(badge);
     new MutationObserver(() => {
-      if (badge.textContent !== 'V48 · Archive load & global search') {
-        badge.textContent = 'V48 · Archive load & global search';
+      if (badge.textContent !== 'V49 · Image & information columns') {
+        badge.textContent = 'V49 · Image & information columns';
       }
     }).observe(badge, { childList: true, characterData: true, subtree: true });
   }
@@ -694,8 +785,8 @@
   function install() {
     lockCurrentVersionBadge();
     const btn = document.getElementById('exportBtn');
-    if (btn && btn.dataset.v48QuotationDesign !== '1') {
-      btn.dataset.v48QuotationDesign = '1';
+    if (btn && btn.dataset.v49QuotationDesign !== '1') {
+      btn.dataset.v49QuotationDesign = '1';
       btn.addEventListener('click', exportSnapOnQuotation, true);
     }
     setTimeout(lockCurrentVersionBadge, 50);
