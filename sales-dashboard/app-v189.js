@@ -1,6 +1,6 @@
 (async()=>{
   'use strict';
-  const UI_VERSION='2026.09.17.48';
+  const UI_VERSION='2026.09.17.49';
   const status=document.getElementById('status');
   const nativeFetch=window.fetch.bind(window);
 
@@ -53,8 +53,15 @@
   const waSheet='Totals - Country (WA)';
   const waNumber=new Intl.NumberFormat('de-DE',{maximumFractionDigits:3});
   const waMoney=new Intl.NumberFormat('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
-  let waFile=null;
-  let waRequestedFile=null;
+  const waManager=document.getElementById('waManager');
+  const waManagerNote=document.getElementById('waManagerNote');
+  let waReport=null;
+  let waRows=null;
+  let waOwners=new Map();
+
+  function waCountryKey(value){
+    return String(value??'').trim().toLowerCase();
+  }
 
   function renderWaSheet(rows){
     const headerIndex=rows.findIndex(row=>row.some(cell=>String(cell).trim()==='Country')&&row.some(cell=>String(cell).trim()==='Product'));
@@ -70,16 +77,44 @@
       header.append(cell);
     }
     const body=document.createDocumentFragment();
+    const selected=waManager.value;
+    const totals=[];
+    let count=0;
     let country='';
     for(const row of rows.slice(headerIndex+1)){
       if(!columns.some(({index})=>row[index]!=null&&row[index]!==''))continue;
       const total=/^grand total$/i.test(String(row[0]??'').trim());
       if(row[countryIndex])country=row[countryIndex];
+      if(selected&&(total||waOwners.get(waCountryKey(country))!==selected))continue;
+      count++;
+      const values=row.slice();
+      if(!total)values[countryIndex]=country;
+      appendRow(values,total);
+      if(selected){
+        for(const {index} of columns){
+          if(index>productIndex&&typeof row[index]==='number')totals[index]=(totals[index]??0)+row[index];
+        }
+      }
+    }
+    if(selected&&count){
+      totals[countryIndex]='Manager total';
+      appendRow(totals,true);
+    }
+    if(!count){
+      const tr=document.createElement('tr');
+      const cell=document.createElement('td');
+      cell.colSpan=columns.length;
+      cell.textContent='No WA rows for this manager in the loaded report.';
+      tr.append(cell);
+      body.append(tr);
+    }
+
+    function appendRow(values,total){
       const tr=document.createElement('tr');
       if(total)tr.className='waTotal';
       for(const {index,label} of columns){
         const cell=document.createElement('td');
-        const value=(!total&&index===countryIndex)?country:row[index];
+        const value=values[index];
         if(typeof value==='number'&&index>productIndex){
           cell.className='num';
           cell.textContent=(/^(units|total units|var\. units)/i.test(label)?waNumber:waMoney).format(value);
@@ -94,33 +129,45 @@
     waTable.tBodies[0].replaceChildren(body);
   }
 
-  async function loadWaSheet(){
-    if(!waTable||!waFile||waRequestedFile===waFile)return;
-    const file=waFile;
-    waRequestedFile=file;
-    waStatus.textContent='Reading '+file.name+'…';
+  function loadWaSheet(){
+    if(!waTable||!waReport||waRows)return;
+    const {file,buffer}=waReport;
     try{
-      const buffer=await file.arrayBuffer();
-      if(waFile!==file)return;
       const {rows}=globalThis.XLSBIFF8.parseSheetRows(buffer,waSheet);
       renderWaSheet(rows);
-      waStatus.textContent=file.name;
+      waRows=rows;
+      waManager.disabled=false;
+      waManagerNote.hidden=false;
       waCard.hidden=false;
     }catch(error){
-      if(waFile!==file)return;
       waStatus.textContent='Could not read '+waSheet+' from '+file.name+'. '+error.message;
     }
   }
 
-  waTab?.addEventListener('click',loadWaSheet);
-  document.getElementById('file')?.addEventListener('change',event=>{
-    const file=event.target.files?.[0];
-    if(!file||!/\.xls$/i.test(file.name)||!waCard)return;
-    waFile=file;
-    waCard.hidden=true;
-    waStatus.textContent=file.name;
-    if(waPane.classList.contains('active'))loadWaSheet();
-  },{capture:true});
+  if(waTab&&waManager){
+    waTab.addEventListener('click',loadWaSheet);
+    waManager.addEventListener('change',()=>{if(waRows)renderWaSheet(waRows);});
+    document.addEventListener('undercar:loaded',event=>{
+      const {file,teamRows}=event.detail;
+      const selected=waManager.value;
+      waReport=event.detail;
+      waRows=null;
+      waOwners=new Map();
+      const managers=new Set();
+      for(const {m,c} of teamRows){
+        const key=waCountryKey(c);
+        managers.add(m);
+        if(!waOwners.has(key))waOwners.set(key,m);
+        else if(waOwners.get(key)!==m)waOwners.set(key,null);
+      }
+      waManager.replaceChildren(new Option('All countries',''),...[...managers].sort().map(name=>new Option(name,name)));
+      if(managers.has(selected))waManager.value=selected;
+      waManager.disabled=true;
+      waCard.hidden=true;
+      waStatus.textContent=file.name;
+      if(waPane.classList.contains('active'))loadWaSheet();
+    });
+  }
 
   const DB_NAME='east-europe-sales-dashboard',DB_VERSION=1,STORE='files';
   const manualUpload={undercar:false,collision:false};
@@ -158,7 +205,7 @@
   }
 
   try{
-    let core=await realFetch('./app-v189-core.js?hotfix=2026112045&ts='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('Dashboard core could not be loaded');return r.text();});
+    let core=await realFetch('./app-v189-core.js?hotfix=2026121149&ts='+Date.now(),{cache:'no-store'}).then(r=>{if(!r.ok)throw new Error('Dashboard core could not be loaded');return r.text();});
     core=patchCompatibility(core);
     await (0,eval)(core);
 
