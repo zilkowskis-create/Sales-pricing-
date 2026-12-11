@@ -9,6 +9,8 @@ const GLOBAL_SEARCH_MIGRATION_KEY = 'preislistenAnalyzerGlobalSearchV38';
 
 const DEFAULT_EXPORT_OPTIONS = {
   position: true,
+  image: false,
+  information: false,
   article: true,
   model: true,
   color: true,
@@ -25,6 +27,8 @@ const DEFAULT_EXPORT_OPTIONS = {
 
 const EXPORT_FIELD_LABELS = {
   position: 'Pos.',
+  image: 'Image',
+  information: 'Information',
   article: 'Part No.',
   model: 'Model',
   color: 'Colour / RAL',
@@ -1057,7 +1061,7 @@ function removeOffer(uid) {
 function renderExportOptions() {
   if (!exportOptionsGrid) return;
   const order = [
-    'position', 'article', 'model', 'color', 'family', 'qty', 'listPrice',
+    'position', 'image', 'article', 'model', 'information', 'color', 'family', 'qty', 'listPrice',
     'priceListDiscount', 'netPrice', 'extraDiscount', 'finalUnitPrice',
     'total', 'source'
   ];
