@@ -1,6 +1,6 @@
 (async()=>{
   'use strict';
-  const UI_VERSION='2026.09.17.47';
+  const UI_VERSION='2026.09.17.48';
   const status=document.getElementById('status');
   const nativeFetch=window.fetch.bind(window);
 
@@ -44,6 +44,83 @@
       return res;
     }
   };
+
+  const waTab=document.querySelector('.tab[data-tab="countryWa"]');
+  const waPane=document.getElementById('countryWa');
+  const waStatus=document.getElementById('countryWaStatus');
+  const waCard=document.getElementById('countryWaTableCard');
+  const waTable=waCard?.querySelector('table');
+  const waSheet='Totals - Country (WA)';
+  const waNumber=new Intl.NumberFormat('de-DE',{maximumFractionDigits:3});
+  const waMoney=new Intl.NumberFormat('de-DE',{minimumFractionDigits:2,maximumFractionDigits:2});
+  let waFile=null;
+  let waRequestedFile=null;
+
+  function renderWaSheet(rows){
+    const headerIndex=rows.findIndex(row=>row.some(cell=>String(cell).trim()==='Country')&&row.some(cell=>String(cell).trim()==='Product'));
+    if(headerIndex<0)throw new Error('The Country and Product columns were not found.');
+    const columns=rows[headerIndex].map((cell,index)=>({label:String(cell??'').trim(),index})).filter(column=>column.label);
+    const countryIndex=columns.find(column=>column.label==='Country').index;
+    const productIndex=columns.find(column=>column.label==='Product').index;
+    const header=document.createElement('tr');
+    for(const {label} of columns){
+      const cell=document.createElement('th');
+      cell.textContent=label;
+      cell.scope='col';
+      header.append(cell);
+    }
+    const body=document.createDocumentFragment();
+    let country='';
+    for(const row of rows.slice(headerIndex+1)){
+      if(!columns.some(({index})=>row[index]!=null&&row[index]!==''))continue;
+      const total=/^grand total$/i.test(String(row[0]??'').trim());
+      if(row[countryIndex])country=row[countryIndex];
+      const tr=document.createElement('tr');
+      if(total)tr.className='waTotal';
+      for(const {index,label} of columns){
+        const cell=document.createElement('td');
+        const value=(!total&&index===countryIndex)?country:row[index];
+        if(typeof value==='number'&&index>productIndex){
+          cell.className='num';
+          cell.textContent=(/^(units|total units|var\. units)/i.test(label)?waNumber:waMoney).format(value);
+        }else{
+          cell.textContent=value??'';
+        }
+        tr.append(cell);
+      }
+      body.append(tr);
+    }
+    waTable.tHead.replaceChildren(header);
+    waTable.tBodies[0].replaceChildren(body);
+  }
+
+  async function loadWaSheet(){
+    if(!waTable||!waFile||waRequestedFile===waFile)return;
+    const file=waFile;
+    waRequestedFile=file;
+    waStatus.textContent='Reading '+file.name+'…';
+    try{
+      const buffer=await file.arrayBuffer();
+      if(waFile!==file)return;
+      const {rows}=globalThis.XLSBIFF8.parseSheetRows(buffer,waSheet);
+      renderWaSheet(rows);
+      waStatus.textContent=file.name;
+      waCard.hidden=false;
+    }catch(error){
+      if(waFile!==file)return;
+      waStatus.textContent='Could not read '+waSheet+' from '+file.name+'. '+error.message;
+    }
+  }
+
+  waTab?.addEventListener('click',loadWaSheet);
+  document.getElementById('file')?.addEventListener('change',event=>{
+    const file=event.target.files?.[0];
+    if(!file||!/\.xls$/i.test(file.name)||!waCard)return;
+    waFile=file;
+    waCard.hidden=true;
+    waStatus.textContent=file.name;
+    if(waPane.classList.contains('active'))loadWaSheet();
+  },{capture:true});
 
   const DB_NAME='east-europe-sales-dashboard',DB_VERSION=1,STORE='files';
   const manualUpload={undercar:false,collision:false};
